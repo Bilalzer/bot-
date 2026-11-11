@@ -7,11 +7,8 @@ const OWNER_ID = '710969639974207630';
 const ROLES_MESSAGE_ID = 'ID_DU_MESSAGE_ICI';
 const LOGS_CHANNEL_ID = 'ID_DU_SALON_LOGS_ICI'; // Optionnel : met l'ID de ton salon #logs-modération
 
-const OpenAI = require('openai');
-
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY || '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',
-});
+const Groq = require('groq-sdk');
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || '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' });
 
 // Associations Emoji -> Nom exact du rôle sur ton serveur Discord
 const REACTION_ROLES = {
@@ -159,7 +156,6 @@ client.on(Events.GuildMemberAdd, async (member) => {
 // 4. DISCUSSION IA ET COMMANDES TEXTE (!say)
 // -------------------------------------------------------------
 client.on(Events.MessageCreate, async (message) => {
-  // Ignorer les messages envoyés par des bots
   if (message.author.bot) return;
 
   // --- Commande !say originale ---
@@ -179,13 +175,11 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // --- DISCUSSION AVEC L'IA ---
-  // Le bot répond si on le mentionne OU s'il s'agit d'une réponse à un de ses messages
+  // --- DISCUSSION AVEC L'IA (GROQ GRATUIT) ---
   const isMentioned = message.mentions.has(client.user.id);
   const isReplyToBot = message.reference && (await message.channel.messages.fetch(message.reference.messageId)).author.id === client.user.id;
 
   if (isMentioned || isReplyToBot) {
-    // Nettoyer le texte du message (retirer la mention du bot)
     const prompt = message.content.replace(/<@!?\d+>/g, '').trim();
 
     if (!prompt) {
@@ -193,12 +187,10 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     try {
-      // Indiquer aux utilisateurs que le bot est en train d'écrire
       await message.channel.sendTyping();
 
-      // Appel à l'API OpenAI (GPT-4o-mini ou GPT-3.5-turbo)
-      const completion = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+      const completion = await groq.chat.completions.create({
+        model: 'llama-3.3-70b-versatile',
         messages: [
           { 
             role: 'system', 
@@ -212,7 +204,7 @@ client.on(Events.MessageCreate, async (message) => {
       const responseText = completion.choices[0].message.content;
       await message.reply(responseText);
     } catch (error) {
-      console.error('Erreur API OpenAI :', error);
+      console.error('Erreur API Groq :', error);
       await message.reply('Désolé, une erreur est survenue lors du traitement de ta demande.');
     }
   }
