@@ -2,7 +2,7 @@ const { Client, GatewayIntentBits, Events, Partials, REST, Routes, SlashCommandB
 const express = require('express');
 
 // ⚠️ Variables de configuration
-const TOKEN = process.env.TOKEN || 'MTU3MDA1MDQzMDQ5MzM5MzAwNw.GP-zSu.tiZQE4leOC-9FQ0tfUZQdSKiCKKdF2kOXaMG0A';
+const TOKEN = process.env.TOKEN || 'MTU3MDA1MDQzMDQ5MzM5MzAwNw.G1Nmft.7AmyRLUAPOdZ2fHIXNE2sj8XDYAReOnb0igUEQ';
 const OWNER_ID = '710969639974207630';
 const ROLES_MESSAGE_ID = 'ID_DU_MESSAGE_ICI';
 const LOGS_CHANNEL_ID = 'ID_DU_SALON_LOGS_ICI'; // Optionnel : met l'ID de ton salon #logs-modération
