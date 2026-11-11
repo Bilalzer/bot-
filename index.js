@@ -2,7 +2,7 @@ const { Client, GatewayIntentBits, Events, Partials, REST, Routes, SlashCommandB
 const express = require('express');
 
 // ⚠️ Variables de configuration
-const TOKEN = process.env.TOKEN || 'TON_TOKEN_REINITIALISE_ICI';
+const TOKEN = process.env.TOKEN || 'TOKEN';
 const OWNER_ID = '710969639974207630';
 const ROLES_MESSAGE_ID = 'ID_DU_MESSAGE_ICI';
 const LOGS_CHANNEL_ID = 'ID_DU_SALON_LOGS_ICI'; // Optionnel : met l'ID de ton salon #logs-modération
@@ -190,16 +190,16 @@ client.on(Events.MessageCreate, async (message) => {
       await message.channel.sendTyping();
 
       const completion = await groq.chat.completions.create({
-  model: 'llama-3.3-70b-versatile', // Ou 'llama3-70b-8192'
-  messages: [
-    { 
-      role: 'system', 
-      content: 'Tu es Ultimate Gohan, un assistant Discord intelligent, courtois, serviable et un peu héroïque.' 
-    },
-    { role: 'user', content: prompt }
-  ],
-  max_tokens: 500,
-});
+        model: 'llama-3.1-8b-instant',
+        messages: [
+          { 
+            role: 'system', 
+            content: 'Tu es Ultimate Gohan, un assistant Discord intelligent, courtois, serviable et un peu héroïque.' 
+          },
+          { role: 'user', content: prompt }
+        ],
+        max_tokens: 500,
+      });
 
       const responseText = completion.choices[0].message.content;
       await message.reply(responseText);
@@ -210,7 +210,7 @@ client.on(Events.MessageCreate, async (message) => {
   }
 });
 
-/// -------------------------------------------------------------
+// -------------------------------------------------------------
 // 5. GESTION DES RÉACTIONS (ROLES)
 // -------------------------------------------------------------
 client.on(Events.MessageReactionAdd, async (reaction, user) => {
