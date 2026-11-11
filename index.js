@@ -7,9 +7,9 @@ const OWNER_ID = '710969639974207630';
 const ROLES_MESSAGE_ID = 'ID_DU_MESSAGE_ICI';
 const LOGS_CHANNEL_ID = 'ID_DU_SALON_LOGS_ICI'; // Optionnel : met l'ID de ton salon #logs-modération
 
+// Tout en haut :
 const Groq = require('groq-sdk');
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || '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' });
-
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || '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' });
 // Associations Emoji -> Nom exact du rôle sur ton serveur Discord
 const REACTION_ROLES = {
   // Rangs
@@ -190,16 +190,16 @@ client.on(Events.MessageCreate, async (message) => {
       await message.channel.sendTyping();
 
       const completion = await groq.chat.completions.create({
-        model: 'llama-3.1-8b-instant',
-        messages: [
-          { 
-            role: 'system', 
-            content: 'Tu es Ultimate Gohan, un assistant Discord intelligent, courtois, serviable et un peu héroïque.' 
-          },
-          { role: 'user', content: prompt }
-        ],
-        max_tokens: 500,
-      });
+  model: 'llama-3.3-70b-versatile',
+  messages: [
+    { 
+      role: 'system', 
+      content: 'Tu es Ultimate Gohan, un assistant Discord intelligent, courtois, serviable et un peu héroïque.' 
+    },
+    { role: 'user', content: prompt }
+  ],
+  max_tokens: 500,
+});
 
       const responseText = completion.choices[0].message.content;
       await message.reply(responseText);
