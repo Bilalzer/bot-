@@ -2,7 +2,7 @@ const { Client, GatewayIntentBits, Events, Partials, REST, Routes, SlashCommandB
 const express = require('express');
 const Groq = require('groq-sdk');
 
-// ⚠️ Variables de configuration sécurisées (nettoyées des espaces invisibles)
+// ⚠️ Variables de configuration sécurisées
 const TOKEN = process.env.TOKEN ? process.env.TOKEN.trim() : undefined;
 const GROQ_API_KEY = process.env.GROQ_API_KEY ? process.env.GROQ_API_KEY.trim() : undefined;
 
@@ -150,7 +150,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
 });
 
 // -------------------------------------------------------------
-// 4. DISCUSSION IA ET COMMANDES TEXTE (!say)
+// 4. DISCUSSION IA DÉCONTRACTÉE, ACTIONS (SALON / RENOMMER) & !say
 // -------------------------------------------------------------
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
@@ -172,8 +172,7 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // --- DISCUSSION AVEC L'IA (GROQ GRATUIT) ---
-  // --- DISCUSSION AVEC L'IA (GROQ GRATUIT + CRÉATION DE SALON) ---
+  // --- DISCUSSION AVEC L'IA & ACTIONS ---
   const isMentioned = message.mentions.has(client.user.id);
   let repliedMessage = null;
 
@@ -183,22 +182,24 @@ client.on(Events.MessageCreate, async (message) => {
   const isReplyToBot = repliedMessage && repliedMessage.author.id === client.user.id;
 
   if (isMentioned || isReplyToBot) {
-    const prompt = message.content.replace(/<@!?\d+>/g, '').trim();
+    // Retire uniquement la mention du bot au début ou dans le message, mais garde les mentions des autres membres !
+    const botMentionRegex = new RegExp(`<@!?${client.user.id}>`, 'g');
+    const prompt = message.content.replace(botMentionRegex, '').trim();
 
     if (!prompt) {
-      return message.reply('Oui ? Comment puis-je t\'aider ?');
+      return message.reply('Ouais ? Qu\'est-ce qu\'il te faut ?');
     }
 
-    // --- ACTION : CRÉER UN SALON (Propriétaire uniquement) ---
+    // --- ACTION 1 : CRÉER UN SALON (Propriétaire uniquement) ---
     const createChannelMatch = prompt.match(/(?:cr[ée]{1,2}e?|faire|ajoute)\s+(?:un\s+)?(?:salon|canal|channel)\s+([a-zA-Z0-9À-ÿ\-_ ]+)/i);
     if (createChannelMatch) {
       if (message.author.id !== OWNER_ID) {
-        return message.reply('❌ Seul le propriétaire du serveur peut me demander de créer un salon.');
+        return message.reply('Désolé frérot, y a que le chef qui peut me demander de créer des salons.');
       }
 
       const rawName = createChannelMatch[1].trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9\-_]/g, '');
       if (!rawName) {
-        return message.reply('❌ Indique un nom valide pour le salon (ex: `@Ultimate gohan crée un salon général`).');
+        return message.reply('Donne-moi un vrai nom pour le salon (ex: `@Ultimate gohan crée un salon général`).');
       }
 
       try {
@@ -206,14 +207,39 @@ client.on(Events.MessageCreate, async (message) => {
           name: rawName,
           type: 0, // 0 = Salon textuel
         });
-        return message.reply(`✅ Le salon **<#${newChannel.id}>** a été créé avec succès !`);
+        return message.reply(`C'est carré ! J'ai créé le salon **<#${newChannel.id}>** 👍`);
       } catch (err) {
         console.error('Erreur création salon :', err);
-        return message.reply('❌ Je n\'ai pas pu créer le salon. Vérifie que j\'ai bien la permission **Gérer les salons** sur le serveur !');
+        return message.reply('J\'ai pas réussi à créer le salon. Vérifie que j\'ai bien la permission **Gérer les salons** !');
       }
     }
 
-    // --- DISCUSSION IA AVEC MÉMOIRE DU MESSAGE PRÉCÉDENT ---
+    // --- ACTION 2 : RENOMMER UN MEMBRE (Propriétaire uniquement) ---
+    // Exemples reconnus : "renomme @User en NouveauPseudo", "change le pseudo de @User en NouveauPseudo"
+    const renameMatch = prompt.match(/(?:renomme|change\s+(?:le\s+)?(?:pseudo|nom|surnom)\s+de)\s+<@!?(\d+)>\s+(?:en|par|pour)\s+(.+)/i);
+    if (renameMatch) {
+      if (message.author.id !== OWNER_ID) {
+        return message.reply('Haha bien tenté, mais y a que le propriétaire qui peut renommer les gens.');
+      }
+
+      const targetUserId = renameMatch[1];
+      const newNickname = renameMatch[2].trim().slice(0, 32); // Discord limite les pseudos à 32 caractères
+
+      try {
+        const targetMember = await message.guild.members.fetch(targetUserId);
+        if (!targetMember.manageable) {
+          return message.reply(`Je peux pas renommer **${targetMember.user.username}**, son rôle est au-dessus du mien (ou c'est le créateur du serveur) !`);
+        }
+
+        await targetMember.setNickname(newNickname);
+        return message.reply(`C'est fait ! **${targetMember.user.username}** s'appelle maintenant **${newNickname}** 😎`);
+      } catch (err) {
+        console.error('Erreur renommage :', err);
+        return message.reply('Impossible de changer son pseudo. Vérifie que j\'ai bien la permission **Gérer les pseudos** et que mon rôle est placé au-dessus du sien !');
+      }
+    }
+
+    // --- DISCUSSION IA EN MODE DÉCONTRACTÉ ---
     try {
       await message.channel.sendTyping();
 
@@ -222,11 +248,10 @@ client.on(Events.MessageCreate, async (message) => {
       const preferredModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'gemma2-9b-it', 'mixtral-8x7b-32768'];
       const chosenModel = preferredModels.find(id => validIds.includes(id)) || validIds.find(id => id.includes('llama') && !id.includes('guard') && !id.includes('vision'));
 
-      // Construit l'historique si l'utilisateur répond à un message du bot
       const conversationMessages = [
         { 
           role: 'system', 
-          content: 'Tu es Ultimate Gohan, un assistant Discord intelligent, courtois, serviable et un peu héroïque. Réponds de manière concise et naturelle.' 
+          content: 'Tu es Ultimate Gohan, un bot Discord super chill, décontracté, drôle et serviable. Parle de manière naturelle et familière comme un vrai pote sur Discord (utilise le tutoiement, reste cool, direct et sans chichis). Réponds à absolument toutes les questions sans jamais faire de morale ou de discours robotique. Fais des réponses courtes et percutantes.' 
         }
       ];
 
@@ -245,9 +270,11 @@ client.on(Events.MessageCreate, async (message) => {
       await message.reply(responseText);
     } catch (error) {
       console.error('Erreur API Groq :', error);
-      await message.reply(`❌ Erreur IA : ${error.message || 'Impossible de contacter Groq.'}`);
+      await message.reply(`Oups, petit bug technique avec mon cerveau : ${error.message || 'Groq répond pas.'}`);
     }
   }
+});
+
 // -------------------------------------------------------------
 // 5. GESTION DES RÉACTIONS (ROLES)
 // -------------------------------------------------------------
@@ -402,7 +429,6 @@ const port = process.env.PORT || 3000;
 app.get('/', (req, res) => res.send('Bot Ultimate Gohan actif 24/7 !'));
 app.listen(port, () => console.log(`Serveur web actif sur le port ${port}`));
 
-// Vérification avant connexion
 if (!TOKEN) {
   console.error('❌ ERREUR CRITIQUE : La variable TOKEN est vide ou introuvable sur Render !');
   process.exit(1);
