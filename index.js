@@ -2,14 +2,14 @@ const { Client, GatewayIntentBits, Events, Partials, REST, Routes, SlashCommandB
 const express = require('express');
 
 // ⚠️ Variables de configuration
-const TOKEN = process.env.TOKEN || 'MTU3MDA1MDQzMDQ5MzM5MzAwNw.G1Nmft.7AmyRLUAPOdZ2fHIXNE2sj8XDYAReOnb0igUEQ';
+const TOKEN = process.env.TOKEN;
 const OWNER_ID = '710969639974207630';
 const ROLES_MESSAGE_ID = 'ID_DU_MESSAGE_ICI';
 const LOGS_CHANNEL_ID = 'ID_DU_SALON_LOGS_ICI'; // Optionnel : met l'ID de ton salon #logs-modération
 
 // Tout en haut :
 const Groq = require('groq-sdk');
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || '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' });
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 // Associations Emoji -> Nom exact du rôle sur ton serveur Discord
 const REACTION_ROLES = {
   // Rangs
