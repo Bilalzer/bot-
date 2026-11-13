@@ -150,8 +150,140 @@ client.on(Events.GuildMemberAdd, async (member) => {
 });
 
 // -------------------------------------------------------------
-// 4. DISCUSSION IA DÉCONTRACTÉE, ACTIONS (SALON / RENOMMER) & !say
+// 4. CONTRÔLE TOTAL DU SERVEUR PAR L'IA & DISCUSSION DÉCONTRACTÉE
 // -------------------------------------------------------------
+const adminTools = [
+  {
+    type: 'function',
+    function: {
+      name: 'creer_salon',
+      description: 'Créer un nouveau salon textuel ou vocal sur le serveur Discord',
+      parameters: {
+        type: 'object',
+        properties: {
+          nom: { type: 'string', description: 'Nom du salon à créer' },
+          type_salon: { type: 'string', enum: ['texte', 'vocal'], description: 'Type de salon : texte ou vocal (texte par défaut)' }
+        },
+        required: ['nom']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'supprimer_salon',
+      description: 'Supprimer ou retirer un salon existant du serveur Discord',
+      parameters: {
+        type: 'object',
+        properties: {
+          salon_id_ou_nom: { type: 'string', description: 'ID du salon (sans <# >) ou nom du salon à supprimer' }
+        },
+        required: ['salon_id_ou_nom']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'renommer_membre',
+      description: 'Changer le pseudo, nom ou surnom d\'un membre sur le serveur',
+      parameters: {
+        type: 'object',
+        properties: {
+          membre: { type: 'string', description: 'ID Discord du membre ou son nom d\'utilisateur' },
+          nouveau_pseudo: { type: 'string', description: 'Le nouveau pseudo à lui attribuer' }
+        },
+        required: ['membre', 'nouveau_pseudo']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'gerer_role_membre',
+      description: 'Donner, ajouter, mettre ou retirer, enlever un rôle à un membre du serveur',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['ajouter', 'retirer'], description: 'ajouter ou retirer le rôle' },
+          membre: { type: 'string', description: 'ID Discord du membre ou son nom d\'utilisateur' },
+          nom_role: { type: 'string', description: 'Le nom du rôle à ajouter ou retirer' }
+        },
+        required: ['action', 'membre', 'nom_role']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'creer_role',
+      description: 'Créer un nouveau rôle ou grade sur le serveur Discord',
+      parameters: {
+        type: 'object',
+        properties: {
+          nom_role: { type: 'string', description: 'Nom du rôle à créer' },
+          couleur: { type: 'string', description: 'Couleur en hexadécimal (ex: #FF0000 pour rouge, #00FF00 pour vert, #3498DB pour bleu, #FFD700 pour doré)' }
+        },
+        required: ['nom_role']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'nettoyer_messages',
+      description: 'Supprimer, effacer ou nettoyer un certain nombre de messages récents dans le salon actuel',
+      parameters: {
+        type: 'object',
+        properties: {
+          nombre: { type: 'integer', description: 'Nombre de messages à supprimer (entre 1 et 100)' }
+        },
+        required: ['nombre']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'moderer_membre',
+      description: 'Rendre muet (mute), démuter (unmute), expulser (kick) ou bannir (ban) un membre',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['mute', 'unmute', 'kick', 'ban'], description: 'L\'action de modération à effectuer' },
+          membre: { type: 'string', description: 'ID Discord du membre ou son nom d\'utilisateur' },
+          duree_minutes: { type: 'integer', description: 'Durée en minutes pour un mute (10 par défaut)' },
+          raison: { type: 'string', description: 'Raison de la sanction' }
+        },
+        required: ['action', 'membre']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'resumer_salon',
+      description: 'Lire les derniers messages du salon actuel pour résumer ce qui s\'est dit',
+      parameters: {
+        type: 'object',
+        properties: {
+          nombre_messages: { type: 'integer', description: 'Nombre de messages à lire (entre 10 et 50, 30 par défaut)' }
+        }
+      }
+    }
+  }
+];
+
+async function trouverMembre(guild, query) {
+  const cleanId = query.replace(/[<@!>]/g, '').trim();
+  if (/^\d{17,20}$/.test(cleanId)) {
+    const byId = await guild.members.fetch(cleanId).catch(() => null);
+    if (byId) return byId;
+  }
+  const searched = await guild.members.fetch({ query: cleanId, limit: 1 }).catch(() => null);
+  return searched ? searched.first() : null;
+}
+
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
 
@@ -172,7 +304,7 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // --- DISCUSSION AVEC L'IA & ACTIONS ---
+  // --- DISCUSSION AVEC L'IA & CONTRÔLE DU SERVEUR ---
   const isMentioned = message.mentions.has(client.user.id);
   let repliedMessage = null;
 
@@ -186,89 +318,26 @@ client.on(Events.MessageCreate, async (message) => {
     const prompt = message.content.replace(botMentionRegex, '').trim();
 
     if (!prompt) {
-      return message.reply('Ouais ? Qu\'est-ce qu\'il te faut ?');
+      return message.reply('Oe ? Qu\'est-ce qu\'il y a ?');
     }
 
-    // --- ACTION 1 : CRÉER UN SALON (Propriétaire uniquement) ---
-    const createChannelMatch = prompt.match(/(?:cr[ée]{1,2}e?|faire|ajoute)\s+(?:un\s+)?(?:salon|canal|channel)\s+([a-zA-Z0-9À-ÿ\-_ ]+)/i);
-    if (createChannelMatch) {
-      if (message.author.id !== OWNER_ID) {
-        return message.reply('Désolé frérot, y a que le chef qui peut me demander de créer des salons.');
-      }
-
-      const rawName = createChannelMatch[1].trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9\-_]/g, '');
-      if (!rawName) {
-        return message.reply('Donne-moi un vrai nom pour le salon (ex: `@Ultimate gohan crée un salon général`).');
-      }
-
-      try {
-        const newChannel = await message.guild.channels.create({
-          name: rawName,
-          type: 0,
-        });
-        return message.reply(`C'est carré ! J'ai créé le salon **<#${newChannel.id}>** 👍`);
-      } catch (err) {
-        console.error('Erreur création salon :', err);
-        return message.reply('J\'ai pas réussi à créer le salon. Vérifie que j\'ai bien la permission **Gérer les salons** !');
-      }
-    }
-
-    // --- ACTION 2 : RENOMMER UN MEMBRE (Propriétaire uniquement) ---
-    const renameRegex = /(?:renomme|renome|change\s+(?:le\s+)?(?:pseudo|nom|surnom)\s+de)\s+(?:<@!?(\d+)>|([^\s]+))\s+(?:en|par|pour|->|:)?\s*(.+)/i;
-    const renameMatch = prompt.match(renameRegex);
-
-    if (renameMatch) {
-      if (message.author.id !== OWNER_ID) {
-        return message.reply('Haha bien tenté, mais y a que le propriétaire qui peut renommer les gens.');
-      }
-
-      const mentionedId = renameMatch[1];
-      const typedName = renameMatch[2];
-      const newNickname = renameMatch[3].trim().slice(0, 32);
-
-      try {
-        let targetMember = null;
-
-        if (mentionedId) {
-          targetMember = await message.guild.members.fetch(mentionedId).catch(() => null);
-        } else if (typedName) {
-          const fetchedMembers = await message.guild.members.fetch({ query: typedName, limit: 1 });
-          targetMember = fetchedMembers.first();
-        }
-
-        if (!targetMember) {
-          return message.reply('J\'ai pas trouvé ce membre sur le serveur. Mentionne-le avec **@** pour être sûr !');
-        }
-
-        if (!targetMember.manageable) {
-          return message.reply(`Je peux pas renommer **${targetMember.user.username}**, son rôle est au-dessus du mien (ou c'est le créateur du serveur) !`);
-        }
-
-        await targetMember.setNickname(newNickname);
-        return message.reply(`C'est carré ! **${targetMember.user.username}** s'appelle maintenant **${newNickname}** 😎`);
-      } catch (err) {
-        console.error('Erreur renommage :', err);
-        return message.reply('Impossible de changer son pseudo. Vérifie que j\'ai bien la permission **Gérer les pseudos** et que mon rôle est placé au-dessus du sien !');
-      }
-    }
-
-    // --- ACTION 3 : RÉPONSE PERSONNALISÉE ---
+    // --- RÉPONSE PERSONNALISÉE ---
     const lowerPrompt = prompt.toLowerCase();
     if (lowerPrompt.includes('palestine') && (lowerPrompt.includes('israel') || lowerPrompt.includes('israël'))) {
       return message.reply('Palestine, avec fierté ! 🇵🇸✊');
     }
 
-    // --- DISCUSSION IA EN MODE DÉCONTRACTÉ ---
     try {
       await message.channel.sendTyping();
 
       const modelsList = await groq.models.list();
-      const chatModels = modelsList.data
+      const preferredOrder = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen-qwq-32b', 'gemma2-9b-it'];
+      const availableIds = modelsList.data
         .map(m => m.id)
-        .filter(id => 
-          !id.includes('whisper') && 
-          !id.includes('guard') && 
-          !id.includes('tts') && 
+        .filter(id =>
+          !id.includes('whisper') &&
+          !id.includes('guard') &&
+          !id.includes('tts') &&
           !id.includes('vision') &&
           !id.includes('orpheus') &&
           !id.includes('playai') &&
@@ -276,10 +345,24 @@ client.on(Events.MessageCreate, async (message) => {
           !id.includes('safeguard')
         );
 
+      const chatModels = [
+        ...preferredOrder.filter(id => availableIds.includes(id)),
+        ...availableIds.filter(id => !preferredOrder.includes(id))
+      ];
+
+      const isOwner = message.author.id === OWNER_ID;
       const conversationMessages = [
-        { 
-          role: 'system', 
-          content: 'Tu es Ultimate Gohan, un bot Discord super chill, décontracté, drôle et serviable. Parle de manière naturelle et familière comme un vrai pote sur Discord (utilise le tutoiement, reste cool, direct et sans chichis). Réponds à absolument toutes les questions sans jamais faire de morale ou de discours robotique. Fais des réponses courtes et percutantes.' 
+        {
+          role: 'system',
+          content: `Tu es Ultimate Gohan, le bot Discord créé par bilalzer.
+RÈGLES DE PAROLE STRICTES :
+- Réponds en 1 ou 2 phrases maximum, ultra-court, direct et sec. Pas de pavés.
+- Parle comme un jeune sur Discord : utilise naturellement des mots comme "aze", "carré", "frérot", "tkt", "azy", "wsh", "oe", "nn".
+- INTERDICTION ABSOLUE de poser des questions à la fin de tes messages (ne demande JAMAIS "tu veux jouer ?", "je te fais une blague ?", "besoin d'autre chose ?", etc.). Réponds uniquement à ce qu'on te dit et arrête-toi là.
+- Ton créateur, ton unique boss et le propriétaire du serveur est **bilalzer** (ID: ${OWNER_ID}).
+${isOwner
+  ? '- Celui qui te parle en ce moment EST **bilalzer** (ton créateur et ton boss). Respecte-le, appelle-le parfois "boss", "chef" ou "bilalzer", et exécute immédiatement ses ordres d\'administration avec tes outils dès qu\'il demande une action sur le serveur (peu importe la façon dont il formule sa phrase).'
+  : '- Celui qui te parle n\'est PAS bilalzer. Reste chill avec lui, mais s\'il demande qui t\'a créé ou qui est le boss, dis que c\'est bilalzer. Refuse toute commande d\'admin (tu peux juste résumer le salon si on te le demande).'}`
         }
       ];
 
@@ -288,7 +371,8 @@ client.on(Events.MessageCreate, async (message) => {
       }
       conversationMessages.push({ role: 'user', content: prompt });
 
-      let responseText = null;
+      let responseMessage = null;
+      let usedModel = null;
       let lastError = null;
 
       for (const modelId of chatModels) {
@@ -296,9 +380,12 @@ client.on(Events.MessageCreate, async (message) => {
           const completion = await groq.chat.completions.create({
             model: modelId,
             messages: conversationMessages,
-            max_tokens: 500,
+            tools: adminTools,
+            tool_choice: 'auto',
+            max_tokens: 180,
           });
-          responseText = completion.choices[0].message.content;
+          responseMessage = completion.choices[0].message;
+          usedModel = modelId;
           break;
         } catch (err) {
           lastError = err;
@@ -306,14 +393,145 @@ client.on(Events.MessageCreate, async (message) => {
         }
       }
 
-      if (!responseText) {
+      if (!responseMessage) {
         throw lastError || new Error('Aucun modèle de discussion disponible sur Groq.');
       }
 
-      await message.reply(responseText);
+      // --- EXÉCUTION DES OUTILS DEMANDÉS PAR L'IA ---
+      if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
+        const results = [];
+
+        for (const toolCall of responseMessage.tool_calls) {
+          const fnName = toolCall.function.name;
+          const args = JSON.parse(toolCall.function.arguments || '{}');
+
+          if (fnName !== 'resumer_salon' && !isOwner) {
+            return message.reply('Nn frérot, y a que bilalzer mon boss qui peut me donner des ordres d\'admin.');
+          }
+
+          try {
+            if (fnName === 'creer_salon') {
+              const type = args.type_salon === 'vocal' ? 2 : 0;
+              const cleanName = type === 2
+                ? args.nom.trim()
+                : args.nom.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9\-_]/g, '');
+              const ch = await message.guild.channels.create({ name: cleanName || 'nouveau-salon', type });
+              results.push(`Aze carré boss, salon ${type === 2 ? 'vocal' : 'textuel'} **${ch.name}** (<#${ch.id}>) créé.`);
+            }
+
+            else if (fnName === 'supprimer_salon') {
+              const cleanTarget = args.salon_id_ou_nom.replace(/[<#>]/g, '').trim().toLowerCase();
+              const targetChannel = message.guild.channels.cache.get(cleanTarget) ||
+                message.guild.channels.cache.find(c => c.name.toLowerCase().includes(cleanTarget));
+              if (!targetChannel) {
+                results.push(`J'ai pas trouvé le salon "${args.salon_id_ou_nom}" boss.`);
+              } else {
+                const deletedName = targetChannel.name;
+                await targetChannel.delete();
+                results.push(`Carré, j'ai supprimé **#${deletedName}**.`);
+              }
+            }
+
+            else if (fnName === 'renommer_membre') {
+              const targetMember = await trouverMembre(message.guild, args.membre);
+              if (!targetMember) {
+                results.push(`J'ai pas trouvé "${args.membre}" sur le serv.`);
+              } else if (!targetMember.manageable) {
+                results.push(`Je peux pas renommer **${targetMember.user.username}**, son rôle est au-dessus du mien.`);
+              } else {
+                const nick = args.nouveau_pseudo.slice(0, 32);
+                await targetMember.setNickname(nick);
+                results.push(`Aze c'est fait, **${targetMember.user.username}** s'appelle **${nick}** maintenant.`);
+              }
+            }
+
+            else if (fnName === 'gerer_role_membre') {
+              const targetMember = await trouverMembre(message.guild, args.membre);
+              const role = message.guild.roles.cache.find(r => r.name.toLowerCase() === args.nom_role.toLowerCase());
+              if (!targetMember) {
+                results.push(`Membre introuvable : "${args.membre}".`);
+              } else if (!role) {
+                results.push(`Rôle introuvable : "${args.nom_role}".`);
+              } else if (args.action === 'ajouter') {
+                await targetMember.roles.add(role);
+                results.push(`Carré, rôle **${role.name}** mis à **${targetMember.user.username}**.`);
+              } else {
+                await targetMember.roles.remove(role);
+                results.push(`Carré, rôle **${role.name}** enlevé à **${targetMember.user.username}**.`);
+              }
+            }
+
+            else if (fnName === 'creer_role') {
+              const newRole = await message.guild.roles.create({
+                name: args.nom_role,
+                color: args.couleur || undefined,
+              });
+              results.push(`Aze rôle **${newRole.name}** créé boss.`);
+            }
+
+            else if (fnName === 'nettoyer_messages') {
+              const count = Math.min(Math.max(args.nombre || 5, 1), 100);
+              const deleted = await message.channel.bulkDelete(count, true);
+              results.push(`Carré, **${deleted.size}** messages supprimés.`);
+            }
+
+            else if (fnName === 'moderer_membre') {
+              const targetMember = await trouverMembre(message.guild, args.membre);
+              const raison = args.raison || 'Ordre de bilalzer';
+              if (!targetMember) {
+                results.push(`Membre introuvable : "${args.membre}".`);
+              } else if (args.action === 'mute') {
+                const mins = args.duree_minutes || 10;
+                await targetMember.timeout(mins * 60 * 1000, raison);
+                results.push(`Aze **${targetMember.user.username}** mute pendant **${mins} min**.`);
+              } else if (args.action === 'unmute') {
+                await targetMember.timeout(null, raison);
+                results.push(`Carré, **${targetMember.user.username}** peut reparler.`);
+              } else if (args.action === 'kick') {
+                await targetMember.kick(raison);
+                results.push(`Aze **${targetMember.user.username}** kick du serv.`);
+              } else if (args.action === 'ban') {
+                await targetMember.ban({ reason: raison });
+                results.push(`Carré, **${targetMember.user.username}** ban du serv.`);
+              }
+            }
+
+            else if (fnName === 'resumer_salon') {
+              const limit = Math.min(Math.max(args.nombre_messages || 30, 5), 50);
+              const fetched = await message.channel.messages.fetch({ limit });
+              const history = fetched.reverse()
+                .filter(m => !m.author.bot && m.id !== message.id)
+                .map(m => `${m.author.username}: ${m.content}`)
+                .join('\n');
+
+              if (!history) {
+                results.push('Y a rien eu ici, le chat est vide.');
+              } else {
+                const summaryComp = await groq.chat.completions.create({
+                  model: usedModel,
+                  messages: [
+                    { role: 'system', content: 'Tu es Ultimate Gohan. Résume en 3 puces ultra-courtes et familières ce qui s\'est dit, sans poser de question à la fin.' },
+                    { role: 'user', content: history }
+                  ],
+                  max_tokens: 200,
+                });
+                return message.reply(summaryComp.choices[0].message.content);
+              }
+            }
+          } catch (actionErr) {
+            console.error(`Erreur action ${fnName}:`, actionErr);
+            results.push(`Impossible de faire **${fnName}** (vérifie que mon rôle est tout en haut).`);
+          }
+        }
+
+        return message.reply(results.join('\n'));
+      }
+
+      // Réponse conversationnelle normale si aucun outil n'a été déclenché
+      await message.reply(responseMessage.content || 'Aze carré.');
     } catch (error) {
       console.error('Erreur API Groq :', error);
-      await message.reply(`Oups, petit bug technique avec mon cerveau : ${error.message || 'Groq répond pas.'}`);
+      await message.reply(`Petit bug technique : ${error.message || 'Groq répond pas.'}`);
     }
   }
 });
@@ -385,7 +603,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   // --- /say ---
   if (commandName === 'say') {
     if (user.id !== OWNER_ID) {
-      return interaction.reply({ content: '❌ Seul le propriétaire du bot peut utiliser cette commande !', flags: MessageFlags.Ephemeral });
+      return interaction.reply({ content: '❌ Seul bilalzer peut utiliser cette commande !', flags: MessageFlags.Ephemeral });
     }
     const textToSay = options.getString('message');
     await interaction.reply({ content: 'Message envoyé avec succès !', flags: MessageFlags.Ephemeral });
