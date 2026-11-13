@@ -173,8 +173,14 @@ client.on(Events.MessageCreate, async (message) => {
   }
 
   // --- DISCUSSION AVEC L'IA (GROQ GRATUIT) ---
+  // --- DISCUSSION AVEC L'IA (GROQ GRATUIT + CRÉATION DE SALON) ---
   const isMentioned = message.mentions.has(client.user.id);
-  const isReplyToBot = message.reference && (await message.channel.messages.fetch(message.reference.messageId).catch(() => null))?.author.id === client.user.id;
+  let repliedMessage = null;
+
+  if (message.reference) {
+    repliedMessage = await message.channel.messages.fetch(message.reference.messageId).catch(() => null);
+  }
+  const isReplyToBot = repliedMessage && repliedMessage.author.id === client.user.id;
 
   if (isMentioned || isReplyToBot) {
     const prompt = message.content.replace(/<@!?\d+>/g, '').trim();
@@ -183,30 +189,55 @@ client.on(Events.MessageCreate, async (message) => {
       return message.reply('Oui ? Comment puis-je t\'aider ?');
     }
 
+    // --- ACTION : CRÉER UN SALON (Propriétaire uniquement) ---
+    const createChannelMatch = prompt.match(/(?:cr[ée]{1,2}e?|faire|ajoute)\s+(?:un\s+)?(?:salon|canal|channel)\s+([a-zA-Z0-9À-ÿ\-_ ]+)/i);
+    if (createChannelMatch) {
+      if (message.author.id !== OWNER_ID) {
+        return message.reply('❌ Seul le propriétaire du serveur peut me demander de créer un salon.');
+      }
+
+      const rawName = createChannelMatch[1].trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9\-_]/g, '');
+      if (!rawName) {
+        return message.reply('❌ Indique un nom valide pour le salon (ex: `@Ultimate gohan crée un salon général`).');
+      }
+
+      try {
+        const newChannel = await message.guild.channels.create({
+          name: rawName,
+          type: 0, // 0 = Salon textuel
+        });
+        return message.reply(`✅ Le salon **<#${newChannel.id}>** a été créé avec succès !`);
+      } catch (err) {
+        console.error('Erreur création salon :', err);
+        return message.reply('❌ Je n\'ai pas pu créer le salon. Vérifie que j\'ai bien la permission **Gérer les salons** sur le serveur !');
+      }
+    }
+
+    // --- DISCUSSION IA AVEC MÉMOIRE DU MESSAGE PRÉCÉDENT ---
     try {
       await message.channel.sendTyping();
 
-      // Récupère automatiquement un modèle actif sur ton compte Groq
       const modelsList = await groq.models.list();
-      const activeModels = modelsList.data
-        .map(m => m.id)
-        .filter(id => !id.includes('whisper') && !id.includes('guard') && !id.includes('tts'));
-      
-      const chosenModel = activeModels.find(id => id.includes('llama-3.3') || id.includes('llama-4') || id.includes('llama')) || activeModels[0];
+      const validIds = modelsList.data.map(m => m.id);
+      const preferredModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'gemma2-9b-it', 'mixtral-8x7b-32768'];
+      const chosenModel = preferredModels.find(id => validIds.includes(id)) || validIds.find(id => id.includes('llama') && !id.includes('guard') && !id.includes('vision'));
 
-      if (!chosenModel) {
-        throw new Error('Aucun modèle de texte actif trouvé sur Groq.');
+      // Construit l'historique si l'utilisateur répond à un message du bot
+      const conversationMessages = [
+        { 
+          role: 'system', 
+          content: 'Tu es Ultimate Gohan, un assistant Discord intelligent, courtois, serviable et un peu héroïque. Réponds de manière concise et naturelle.' 
+        }
+      ];
+
+      if (isReplyToBot && repliedMessage.content) {
+        conversationMessages.push({ role: 'assistant', content: repliedMessage.content });
       }
+      conversationMessages.push({ role: 'user', content: prompt });
 
       const completion = await groq.chat.completions.create({
         model: chosenModel,
-        messages: [
-          { 
-            role: 'system', 
-            content: 'Tu es Ultimate Gohan, un assistant Discord intelligent, courtois, serviable et un peu héroïque.' 
-          },
-          { role: 'user', content: prompt }
-        ],
+        messages: conversationMessages,
         max_tokens: 500,
       });
 
@@ -214,10 +245,9 @@ client.on(Events.MessageCreate, async (message) => {
       await message.reply(responseText);
     } catch (error) {
       console.error('Erreur API Groq :', error);
-      await message.reply('Désolé, une erreur est survenue lors du traitement de ta demande.');
+      await message.reply(`❌ Erreur IA : ${error.message || 'Impossible de contacter Groq.'}`);
     }
   }
-});
 // -------------------------------------------------------------
 // 5. GESTION DES RÉACTIONS (ROLES)
 // -------------------------------------------------------------
