@@ -297,7 +297,11 @@ client.on(Events.MessageCreate, async (message) => {
     }
   }
 });
-
+// --- ACTION 3 : RÉPONSE PERSONNALISÉE ---
+    const lowerPrompt = prompt.toLowerCase();
+    if (lowerPrompt.includes('palestine') && (lowerPrompt.includes('israel') || lowerPrompt.includes('israël'))) {
+      return message.reply('Palestine, avec fierté ! 🇵🇸✊');
+    }
 // -------------------------------------------------------------
 // 5. GESTION DES RÉACTIONS (ROLES)
 // -------------------------------------------------------------
