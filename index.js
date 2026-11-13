@@ -182,7 +182,6 @@ client.on(Events.MessageCreate, async (message) => {
   const isReplyToBot = repliedMessage && repliedMessage.author.id === client.user.id;
 
   if (isMentioned || isReplyToBot) {
-    // Retire uniquement la mention du bot au début ou dans le message, mais garde les mentions des autres membres !
     const botMentionRegex = new RegExp(`<@!?${client.user.id}>`, 'g');
     const prompt = message.content.replace(botMentionRegex, '').trim();
 
@@ -205,7 +204,7 @@ client.on(Events.MessageCreate, async (message) => {
       try {
         const newChannel = await message.guild.channels.create({
           name: rawName,
-          type: 0, // 0 = Salon textuel
+          type: 0,
         });
         return message.reply(`C'est carré ! J'ai créé le salon **<#${newChannel.id}>** 👍`);
       } catch (err) {
@@ -215,27 +214,48 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     // --- ACTION 2 : RENOMMER UN MEMBRE (Propriétaire uniquement) ---
-    const renameMatch = prompt.match(/(?:renomme|change\s+(?:le\s+)?(?:pseudo|nom|surnom)\s+de)\s+<@!?(\d+)>\s+(?:en|par|pour)\s+(.+)/i);
+    const renameRegex = /(?:renomme|renome|change\s+(?:le\s+)?(?:pseudo|nom|surnom)\s+de)\s+(?:<@!?(\d+)>|([^\s]+))\s+(?:en|par|pour|->|:)?\s*(.+)/i;
+    const renameMatch = prompt.match(renameRegex);
+
     if (renameMatch) {
       if (message.author.id !== OWNER_ID) {
         return message.reply('Haha bien tenté, mais y a que le propriétaire qui peut renommer les gens.');
       }
 
-      const targetUserId = renameMatch[1];
-      const newNickname = renameMatch[2].trim().slice(0, 32);
+      const mentionedId = renameMatch[1];
+      const typedName = renameMatch[2];
+      const newNickname = renameMatch[3].trim().slice(0, 32);
 
       try {
-        const targetMember = await message.guild.members.fetch(targetUserId);
+        let targetMember = null;
+
+        if (mentionedId) {
+          targetMember = await message.guild.members.fetch(mentionedId).catch(() => null);
+        } else if (typedName) {
+          const fetchedMembers = await message.guild.members.fetch({ query: typedName, limit: 1 });
+          targetMember = fetchedMembers.first();
+        }
+
+        if (!targetMember) {
+          return message.reply('J\'ai pas trouvé ce membre sur le serveur. Mentionne-le avec **@** pour être sûr !');
+        }
+
         if (!targetMember.manageable) {
           return message.reply(`Je peux pas renommer **${targetMember.user.username}**, son rôle est au-dessus du mien (ou c'est le créateur du serveur) !`);
         }
 
         await targetMember.setNickname(newNickname);
-        return message.reply(`C'est fait ! **${targetMember.user.username}** s'appelle maintenant **${newNickname}** 😎`);
+        return message.reply(`C'est carré ! **${targetMember.user.username}** s'appelle maintenant **${newNickname}** 😎`);
       } catch (err) {
         console.error('Erreur renommage :', err);
         return message.reply('Impossible de changer son pseudo. Vérifie que j\'ai bien la permission **Gérer les pseudos** et que mon rôle est placé au-dessus du sien !');
       }
+    }
+
+    // --- ACTION 3 : RÉPONSE PERSONNALISÉE ---
+    const lowerPrompt = prompt.toLowerCase();
+    if (lowerPrompt.includes('palestine') && (lowerPrompt.includes('israel') || lowerPrompt.includes('israël'))) {
+      return message.reply('Palestine, avec fierté ! 🇵🇸✊');
     }
 
     // --- DISCUSSION IA EN MODE DÉCONTRACTÉ ---
@@ -297,11 +317,7 @@ client.on(Events.MessageCreate, async (message) => {
     }
   }
 });
-// --- ACTION 3 : RÉPONSE PERSONNALISÉE ---
-    const lowerPrompt = prompt.toLowerCase();
-    if (lowerPrompt.includes('palestine') && (lowerPrompt.includes('israel') || lowerPrompt.includes('israël'))) {
-      return message.reply('Palestine, avec fierté ! 🇵🇸✊');
-    }
+
 // -------------------------------------------------------------
 // 5. GESTION DES RÉACTIONS (ROLES)
 // -------------------------------------------------------------
