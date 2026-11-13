@@ -186,8 +186,20 @@ client.on(Events.MessageCreate, async (message) => {
     try {
       await message.channel.sendTyping();
 
+      // Récupère automatiquement un modèle actif sur ton compte Groq
+      const modelsList = await groq.models.list();
+      const activeModels = modelsList.data
+        .map(m => m.id)
+        .filter(id => !id.includes('whisper') && !id.includes('guard') && !id.includes('tts'));
+      
+      const chosenModel = activeModels.find(id => id.includes('llama-3.3') || id.includes('llama-4') || id.includes('llama')) || activeModels[0];
+
+      if (!chosenModel) {
+        throw new Error('Aucun modèle de texte actif trouvé sur Groq.');
+      }
+
       const completion = await groq.chat.completions.create({
-        model: 'llama-3.1-8b-instant',
+        model: chosenModel,
         messages: [
           { 
             role: 'system', 
@@ -206,7 +218,6 @@ client.on(Events.MessageCreate, async (message) => {
     }
   }
 });
-
 // -------------------------------------------------------------
 // 5. GESTION DES RÉACTIONS (ROLES)
 // -------------------------------------------------------------
