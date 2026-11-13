@@ -1,15 +1,17 @@
 const { Client, GatewayIntentBits, Events, Partials, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, MessageFlags } = require('discord.js');
 const express = require('express');
+const Groq = require('groq-sdk');
 
-// ⚠️ Variables de configuration
-const TOKEN = process.env.TOKEN;
+// ⚠️ Variables de configuration sécurisées (nettoyées des espaces invisibles)
+const TOKEN = process.env.TOKEN ? process.env.TOKEN.trim() : undefined;
+const GROQ_API_KEY = process.env.GROQ_API_KEY ? process.env.GROQ_API_KEY.trim() : undefined;
+
 const OWNER_ID = '710969639974207630';
 const ROLES_MESSAGE_ID = 'ID_DU_MESSAGE_ICI';
 const LOGS_CHANNEL_ID = 'ID_DU_SALON_LOGS_ICI'; // Optionnel : met l'ID de ton salon #logs-modération
 
-// Tout en haut :
-const Groq = require('groq-sdk');
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+const groq = new Groq({ apiKey: GROQ_API_KEY });
+
 // Associations Emoji -> Nom exact du rôle sur ton serveur Discord
 const REACTION_ROLES = {
   // Rangs
@@ -44,7 +46,6 @@ const client = new Client({
 // 1. DÉFINITION DES COMMANDES SLASH (/say, /clear, /mute, /kick, /ban)
 // -------------------------------------------------------------
 const commands = [
-  // /say
   new SlashCommandBuilder()
     .setName('say')
     .setDescription('Fait parler le bot à ta place (Propriétaire uniquement)')
@@ -54,7 +55,6 @@ const commands = [
         .setRequired(true)
     ),
 
-  // /clear
   new SlashCommandBuilder()
     .setName('clear')
     .setDescription('Supprime un nombre spécifique de messages')
@@ -65,7 +65,6 @@ const commands = [
         .setRequired(true)
     ),
 
-  // /mute (Timeout avec durée)
   new SlashCommandBuilder()
     .setName('mute')
     .setDescription('Rendre muet un membre pendant une durée définie (en minutes)')
@@ -86,7 +85,6 @@ const commands = [
         .setRequired(false)
     ),
 
-  // /kick
   new SlashCommandBuilder()
     .setName('kick')
     .setDescription('Expulser un membre du serveur')
@@ -102,7 +100,6 @@ const commands = [
         .setRequired(false)
     ),
 
-  // /ban
   new SlashCommandBuilder()
     .setName('ban')
     .setDescription('Bannir un membre du serveur')
@@ -123,7 +120,7 @@ const commands = [
 // 2. INITIALISATION & ENREGISTREMENT DES COMMANDES SLASH
 // -------------------------------------------------------------
 client.once(Events.ClientReady, async (readyClient) => {
-  console.log(`Connecté en tant que ${readyClient.user.tag} !`);
+  console.log(`✅ Connecté en tant que ${readyClient.user.tag} !`);
 
   const rest = new REST({ version: '10' }).setToken(TOKEN);
   try {
@@ -131,9 +128,9 @@ client.once(Events.ClientReady, async (readyClient) => {
       Routes.applicationCommands(readyClient.user.id),
       { body: commands }
     );
-    console.log('Commandes Slash (y compris /mute) enregistrées avec succès !');
+    console.log('✅ Commandes Slash (y compris /mute) enregistrées avec succès !');
   } catch (error) {
-    console.error('Erreur lors de l\'enregistrement des commandes :', error);
+    console.error('❌ Erreur lors de l\'enregistrement des commandes :', error);
   }
 });
 
@@ -177,7 +174,7 @@ client.on(Events.MessageCreate, async (message) => {
 
   // --- DISCUSSION AVEC L'IA (GROQ GRATUIT) ---
   const isMentioned = message.mentions.has(client.user.id);
-  const isReplyToBot = message.reference && (await message.channel.messages.fetch(message.reference.messageId)).author.id === client.user.id;
+  const isReplyToBot = message.reference && (await message.channel.messages.fetch(message.reference.messageId).catch(() => null))?.author.id === client.user.id;
 
   if (isMentioned || isReplyToBot) {
     const prompt = message.content.replace(/<@!?\d+>/g, '').trim();
@@ -190,17 +187,16 @@ client.on(Events.MessageCreate, async (message) => {
       await message.channel.sendTyping();
 
       const completion = await groq.chat.completions.create({
-  // ✅ NOUVEAU (qui fonctionne)
-model: 'llama-3.1-8b-instant',
-  messages: [
-    { 
-      role: 'system', 
-      content: 'Tu es Ultimate Gohan, un assistant Discord intelligent, courtois, serviable et un peu héroïque.' 
-    },
-    { role: 'user', content: prompt }
-  ],
-  max_tokens: 500,
-});
+        model: 'llama-3.1-8b-instant',
+        messages: [
+          { 
+            role: 'system', 
+            content: 'Tu es Ultimate Gohan, un assistant Discord intelligent, courtois, serviable et un peu héroïque.' 
+          },
+          { role: 'user', content: prompt }
+        ],
+        max_tokens: 500,
+      });
 
       const responseText = completion.choices[0].message.content;
       await message.reply(responseText);
@@ -217,7 +213,6 @@ model: 'llama-3.1-8b-instant',
 client.on(Events.MessageReactionAdd, async (reaction, user) => {
   if (user.bot) return;
 
-  // Récupération sécurisée du partial sans faire crasher le bot
   if (reaction.partial) {
     try {
       await reaction.fetch();
@@ -366,4 +361,11 @@ const port = process.env.PORT || 3000;
 app.get('/', (req, res) => res.send('Bot Ultimate Gohan actif 24/7 !'));
 app.listen(port, () => console.log(`Serveur web actif sur le port ${port}`));
 
-client.login(TOKEN);
+// Vérification avant connexion
+if (!TOKEN) {
+  console.error('❌ ERREUR CRITIQUE : La variable TOKEN est vide ou introuvable sur Render !');
+  process.exit(1);
+} else {
+  console.log(`🔑 Tentative de connexion avec un token de ${TOKEN.length} caractères...`);
+  client.login(TOKEN);
+}
