@@ -465,11 +465,29 @@ client.on(Events.InteractionCreate, async (interaction) => {
 });
 
 // -------------------------------------------------------------
-// 7. SERVEUR WEB (Render 24/7) & LOGIN
+// 7. SERVEUR WEB (Render 24/7 + TOS & Privacy) & LOGIN
 // -------------------------------------------------------------
 const app = express();
 const port = process.env.PORT || 3000;
+
 app.get('/', (req, res) => res.send('Bot Ultimate Gohan actif 24/7 !'));
+
+app.get('/tos', (req, res) => {
+  res.send(`
+    <h1>Conditions d'Utilisation - Bot Ultimate Gohan</h1>
+    <p>En utilisant le bot Ultimate Gohan sur Discord, vous acceptez de respecter les Conditions d'Utilisation de Discord.</p>
+    <p>Le service est fourni tel quel et les administrateurs restent responsables des permissions accordées au bot.</p>
+  `);
+});
+
+app.get('/privacy', (req, res) => {
+  res.send(`
+    <h1>Politique de Confidentialité - Bot Ultimate Gohan</h1>
+    <p>Le bot traite uniquement les messages dans lesquels il est mentionné afin de générer une réponse.</p>
+    <p>Aucune donnée personnelle ni aucun message n'est conservé en base de données ou revendu.</p>
+  `);
+});
+
 app.listen(port, () => console.log(`Serveur web actif sur le port ${port}`));
 
 if (!TOKEN) {
