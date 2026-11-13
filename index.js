@@ -244,10 +244,16 @@ client.on(Events.MessageCreate, async (message) => {
       await message.channel.sendTyping();
 
       const modelsList = await groq.models.list();
-      const validIds = modelsList.data.map(m => m.id);
+      const validIds = modelsList.data
+        .map(m => m.id)
+        .filter(id => !id.includes('whisper') && !id.includes('guard') && !id.includes('tts') && !id.includes('vision'));
+      
       const preferredModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'gemma2-9b-it', 'mixtral-8x7b-32768'];
-      const chosenModel = preferredModels.find(id => validIds.includes(id)) || validIds.find(id => id.includes('llama') && !id.includes('guard') && !id.includes('vision'));
+      const chosenModel = preferredModels.find(id => validIds.includes(id)) || validIds[0];
 
+      if (!chosenModel) {
+        throw new Error(`Aucun modèle disponible sur ce compte Groq. Liste brute : ${modelsList.data.map(m => m.id).join(', ')}`);
+      }
       const conversationMessages = [
         { 
           role: 'system', 
