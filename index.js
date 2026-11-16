@@ -1,11 +1,7 @@
 const { Client, GatewayIntentBits, Events, Partials, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, MessageFlags } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, EndBehaviorType, getVoiceConnection } = require('@discordjs/voice');
-const prism = require('prism-media');
-const googleTTS = require('google-tts-api');
+const { joinVoiceChannel, getVoiceConnection } = require('@discordjs/voice');
 const express = require('express');
 const Groq = require('groq-sdk');
-const fs = require('fs');
-const path = require('path');
 
 // ⚠️ Variables de configuration sécurisées
 const TOKEN = process.env.TOKEN ? process.env.TOKEN.trim() : undefined;
@@ -113,13 +109,8 @@ client.on(Events.GuildMemberAdd, async (member) => {
 });
 
 // -------------------------------------------------------------
-// 4. DÉTECTION AUTOMATIQUE DES MODÈLES GROQ & MOTEUR VOCAL
+// 4. DÉTECTION AUTOMATIQUE DES MODÈLES GROQ
 // -------------------------------------------------------------
-const ffmpegPath = require('ffmpeg-static');
-if (ffmpegPath) {
-  process.env.FFMPEG_PATH = ffmpegPath;
-}
-
 async function getAvailableChatModels() {
   const modelsList = await groq.models.list();
   return modelsList.data
@@ -136,170 +127,6 @@ async function getAvailableChatModels() {
     );
 }
 
-const activeSpeakers = new Set();
-let isBotSpeaking = false;
-
-function createWavBuffer(pcmBuffer) {
-  const wavHeader = Buffer.alloc(44);
-  const sampleRate = 48000;
-  const numChannels = 2;
-  const bitsPerSample = 16;
-  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
-  const blockAlign = (numChannels * bitsPerSample) / 8;
-  const dataSize = pcmBuffer.length;
-
-  wavHeader.write('RIFF', 0);
-  wavHeader.writeUInt32LE(36 + dataSize, 4);
-  wavHeader.write('WAVE', 8);
-  wavHeader.write('fmt ', 12);
-  wavHeader.writeUInt32LE(16, 16);
-  wavHeader.writeUInt16LE(1, 20);
-  wavHeader.writeUInt16LE(numChannels, 22);
-  wavHeader.writeUInt32LE(sampleRate, 24);
-  wavHeader.writeUInt32LE(byteRate, 28);
-  wavHeader.writeUInt16LE(blockAlign, 32);
-  wavHeader.writeUInt16LE(bitsPerSample, 34);
-  wavHeader.write('data', 36);
-  wavHeader.writeUInt32LE(dataSize, 40);
-
-  return Buffer.concat([wavHeader, pcmBuffer]);
-}
-
-async function parlerEnVocal(connection, texte) {
-  try {
-    isBotSpeaking = true;
-    console.log(`🔊 Préparation TTS : "${texte}"`);
-    const urls = googleTTS.getAllAudioUrls(texte, {
-      lang: 'fr',
-      slow: false,
-      host: 'https://translate.google.com',
-    });
-
-    const player = createAudioPlayer();
-    connection.subscribe(player);
-
-    for (const item of urls) {
-      await new Promise((resolve) => {
-        const resource = createAudioResource(item.url);
-        player.play(resource);
-        player.once(AudioPlayerStatus.Idle, resolve);
-        player.once('error', (err) => {
-          console.error('❌ Erreur lecture TTS :', err);
-          resolve();
-        });
-      });
-    }
-    console.log('✅ Lecture TTS terminée.');
-  } catch (err) {
-    console.error('❌ Erreur parlerEnVocal :', err);
-  } finally {
-    setTimeout(() => { isBotSpeaking = false; }, 500);
-  }
-}
-
-async function repondreVocalement(promptTexte) {
-  const models = await getAvailableChatModels();
-  for (const modelId of models) {
-    try {
-      const completion = await groq.chat.completions.create({
-        model: modelId,
-        messages: [
-          {
-            role: 'system',
-            content: `Tu es Ultimate Gohan, le bot Discord créé par bilalzer.
-RÈGLES DE PAROLE STRICTES :
-- Réponds en 1 ou 2 phrases maximum, ultra-court, direct et sec. Pas de pavés.
-- Parle comme un jeune sur Discord : utilise naturellement des mots comme "aze", "carré", "frérot", "tkt", "azy", "wsh", "oe", "nn" sans trop forcer et abuser.
-- Réponds à toute question, ne réponds jamais sans répondre à une question, parle toujours en français et ça doit être clair on doit toujours te comprendre.
-- INTERDICTION ABSOLUE de poser des questions à la fin de tes messages. Réponds uniquement à ce qu'on te dit et arrête-toi là.
-- Ne mets JAMAIS d'emojis ni de symboles spéciaux car ton texte est lu à voix haute par un synthétiseur vocal.
-- Celui qui te parle en ce moment EST bilalzer (ton créateur et ton boss).`
-          },
-          { role: 'user', content: promptTexte }
-        ],
-        max_tokens: 150,
-      });
-      return completion.choices[0].message.content.replace(/[*_~`#]/g, '').trim();
-    } catch {
-      continue;
-    }
-  }
-  return 'Petit bug technique avec mon cerveau boss.';
-}
-
-function ecouterSalonVocal(connection) {
-  const receiver = connection.receiver;
-  console.log('👂 Écoute vocale activée dans le salon.');
-
-  connection.on('stateChange', (oldState, newState) => {
-    console.log(`🔄 État vocal : ${oldState.status} -> ${newState.status}`);
-  });
-
-  receiver.speaking.on('start', (userId) => {
-    if (userId !== OWNER_ID || isBotSpeaking || activeSpeakers.has(userId)) return;
-
-    console.log('🎙️ Bilalzer commence à parler...');
-    activeSpeakers.add(userId);
-
-    const audioStream = receiver.subscribe(userId, {
-      end: {
-        behavior: EndBehaviorType.AfterSilence,
-        duration: 1200,
-      },
-    });
-
-    const opusDecoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
-    const chunks = [];
-
-    audioStream.on('error', (err) => console.error('❌ Erreur audioStream :', err));
-    opusDecoder.on('error', (err) => {
-      console.error('❌ Erreur décodeur Opus :', err);
-      activeSpeakers.delete(userId);
-    });
-
-    audioStream.pipe(opusDecoder);
-
-    opusDecoder.on('data', (chunk) => {
-      chunks.push(chunk);
-    });
-
-    opusDecoder.on('end', async () => {
-      activeSpeakers.delete(userId);
-      const pcmBuffer = Buffer.concat(chunks);
-      console.log(`📦 Fin de parole, taille reçue : ${pcmBuffer.length} octets`);
-
-      if (pcmBuffer.length < 50000) return;
-
-      const tempFile = path.join('/tmp', `voice_${Date.now()}.wav`);
-      try {
-        fs.writeFileSync(tempFile, createWavBuffer(pcmBuffer));
-
-        const modelsList = await groq.models.list();
-        const whisperModel = modelsList.data.map(m => m.id).find(id => id.includes('whisper')) || 'whisper-large-v3-turbo';
-
-        const transcription = await groq.audio.transcriptions.create({
-          file: fs.createReadStream(tempFile),
-          model: whisperModel,
-          language: 'fr',
-        });
-
-        const texteEntendu = transcription.text ? transcription.text.trim() : '';
-        console.log(`🎙️ Entendu : "${texteEntendu}"`);
-
-        if (!texteEntendu || texteEntendu.length < 2) return;
-
-        const reponse = await repondreVocalement(texteEntendu);
-        console.log(`💬 Réponse IA : "${reponse}"`);
-
-        await parlerEnVocal(connection, reponse);
-      } catch (err) {
-        console.error('❌ Erreur traitement vocal :', err);
-      } finally {
-        if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
-      }
-    });
-  });
-}
 // -------------------------------------------------------------
 // 5. CONTRÔLE TOTAL DU SERVEUR PAR L'IA & DISCUSSION TEXTE
 // -------------------------------------------------------------
@@ -308,7 +135,7 @@ const adminTools = [
     type: 'function',
     function: {
       name: 'rejoindre_vocal',
-      description: 'Rejoindre le salon vocal où se trouve actuellement le propriétaire pour discuter à voix haute',
+      description: 'Rejoindre le salon vocal où se trouve actuellement le membre',
       parameters: { type: 'object', properties: {} }
     }
   },
@@ -557,16 +384,14 @@ ${isOwner
               if (!voiceChannel) {
                 results.push('Connecte-toi d\'abord dans un salon vocal boss.');
               } else {
-                const connection = joinVoiceChannel({
+                joinVoiceChannel({
                   channelId: voiceChannel.id,
                   guildId: message.guild.id,
                   adapterCreator: message.guild.voiceAdapterCreator,
-                  selfDeaf: false,
-                  selfMute: false,
+                  selfDeaf: true,
+                  selfMute: true,
                 });
-                ecouterSalonVocal(connection);
-                await parlerEnVocal(connection, 'Aze carré boss, je t\'écoute.');
-                results.push(`Aze j'ai rejoint **${voiceChannel.name}**, parle au micro je t'écoute.`);
+                results.push(`Aze carré, j'ai rejoint **${voiceChannel.name}**.`);
               }
             }
 
