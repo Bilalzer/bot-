@@ -115,6 +115,11 @@ client.on(Events.GuildMemberAdd, async (member) => {
 // -------------------------------------------------------------
 // 4. DÉTECTION AUTOMATIQUE DES MODÈLES GROQ & MOTEUR VOCAL
 // -------------------------------------------------------------
+const ffmpegPath = require('ffmpeg-static');
+if (ffmpegPath) {
+  process.env.FFMPEG_PATH = ffmpegPath;
+}
+
 async function getAvailableChatModels() {
   const modelsList = await groq.models.list();
   return modelsList.data
@@ -163,6 +168,7 @@ function createWavBuffer(pcmBuffer) {
 async function parlerEnVocal(connection, texte) {
   try {
     isBotSpeaking = true;
+    console.log(`🔊 Préparation TTS : "${texte}"`);
     const urls = googleTTS.getAllAudioUrls(texte, {
       lang: 'fr',
       slow: false,
@@ -178,13 +184,14 @@ async function parlerEnVocal(connection, texte) {
         player.play(resource);
         player.once(AudioPlayerStatus.Idle, resolve);
         player.once('error', (err) => {
-          console.error('Erreur lecture TTS :', err);
+          console.error('❌ Erreur lecture TTS :', err);
           resolve();
         });
       });
     }
+    console.log('✅ Lecture TTS terminée.');
   } catch (err) {
-    console.error('Erreur parlerEnVocal :', err);
+    console.error('❌ Erreur parlerEnVocal :', err);
   } finally {
     setTimeout(() => { isBotSpeaking = false; }, 500);
   }
@@ -222,11 +229,18 @@ RÈGLES DE PAROLE STRICTES :
 
 function ecouterSalonVocal(connection) {
   const receiver = connection.receiver;
+  console.log('👂 Écoute vocale activée dans le salon.');
+
+  connection.on('stateChange', (oldState, newState) => {
+    console.log(`🔄 État vocal : ${oldState.status} -> ${newState.status}`);
+  });
 
   receiver.speaking.on('start', (userId) => {
     if (userId !== OWNER_ID || isBotSpeaking || activeSpeakers.has(userId)) return;
 
+    console.log('🎙️ Bilalzer commence à parler...');
     activeSpeakers.add(userId);
+
     const audioStream = receiver.subscribe(userId, {
       end: {
         behavior: EndBehaviorType.AfterSilence,
@@ -237,6 +251,12 @@ function ecouterSalonVocal(connection) {
     const opusDecoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
     const chunks = [];
 
+    audioStream.on('error', (err) => console.error('❌ Erreur audioStream :', err));
+    opusDecoder.on('error', (err) => {
+      console.error('❌ Erreur décodeur Opus :', err);
+      activeSpeakers.delete(userId);
+    });
+
     audioStream.pipe(opusDecoder);
 
     opusDecoder.on('data', (chunk) => {
@@ -246,8 +266,9 @@ function ecouterSalonVocal(connection) {
     opusDecoder.on('end', async () => {
       activeSpeakers.delete(userId);
       const pcmBuffer = Buffer.concat(chunks);
+      console.log(`📦 Fin de parole, taille reçue : ${pcmBuffer.length} octets`);
 
-      if (pcmBuffer.length < 150000) return;
+      if (pcmBuffer.length < 50000) return;
 
       const tempFile = path.join('/tmp', `voice_${Date.now()}.wav`);
       try {
@@ -268,23 +289,17 @@ function ecouterSalonVocal(connection) {
         if (!texteEntendu || texteEntendu.length < 2) return;
 
         const reponse = await repondreVocalement(texteEntendu);
-        console.log(`🔊 Réponse vocale : "${reponse}"`);
+        console.log(`💬 Réponse IA : "${reponse}"`);
 
         await parlerEnVocal(connection, reponse);
       } catch (err) {
-        console.error('Erreur traitement vocal :', err);
+        console.error('❌ Erreur traitement vocal :', err);
       } finally {
         if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
       }
     });
-
-    opusDecoder.on('error', (err) => {
-      console.error('Erreur décodeur Opus :', err);
-      activeSpeakers.delete(userId);
-    });
   });
 }
-
 // -------------------------------------------------------------
 // 5. CONTRÔLE TOTAL DU SERVEUR PAR L'IA & DISCUSSION TEXTE
 // -------------------------------------------------------------
