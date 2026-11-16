@@ -113,8 +113,24 @@ client.on(Events.GuildMemberAdd, async (member) => {
 });
 
 // -------------------------------------------------------------
-// 4. MOTEUR VOCAL (ÉCOUTE WHISPER GROQ + PAROLE TTS)
+// 4. DÉTECTION AUTOMATIQUE DES MODÈLES GROQ & MOTEUR VOCAL
 // -------------------------------------------------------------
+async function getAvailableChatModels() {
+  const modelsList = await groq.models.list();
+  return modelsList.data
+    .map(m => m.id)
+    .filter(id =>
+      !id.includes('whisper') &&
+      !id.includes('guard') &&
+      !id.includes('tts') &&
+      !id.includes('vision') &&
+      !id.includes('orpheus') &&
+      !id.includes('playai') &&
+      !id.includes('distil') &&
+      !id.includes('safeguard')
+    );
+}
+
 const activeSpeakers = new Set();
 let isBotSpeaking = false;
 
@@ -175,12 +191,15 @@ async function parlerEnVocal(connection, texte) {
 }
 
 async function repondreVocalement(promptTexte) {
-  const completion = await groq.chat.completions.create({
-    model: 'llama-3.3-70b-versatile',
-    messages: [
-      {
-        role: 'system',
-        content: `Tu es Ultimate Gohan, le bot Discord créé par bilalzer.
+  const models = await getAvailableChatModels();
+  for (const modelId of models) {
+    try {
+      const completion = await groq.chat.completions.create({
+        model: modelId,
+        messages: [
+          {
+            role: 'system',
+            content: `Tu es Ultimate Gohan, le bot Discord créé par bilalzer.
 RÈGLES DE PAROLE STRICTES :
 - Réponds en 1 ou 2 phrases maximum, ultra-court, direct et sec. Pas de pavés.
 - Parle comme un jeune sur Discord : utilise naturellement des mots comme "aze", "carré", "frérot", "tkt", "azy", "wsh", "oe", "nn" sans trop forcer et abuser.
@@ -188,12 +207,17 @@ RÈGLES DE PAROLE STRICTES :
 - INTERDICTION ABSOLUE de poser des questions à la fin de tes messages. Réponds uniquement à ce qu'on te dit et arrête-toi là.
 - Ne mets JAMAIS d'emojis ni de symboles spéciaux car ton texte est lu à voix haute par un synthétiseur vocal.
 - Celui qui te parle en ce moment EST bilalzer (ton créateur et ton boss).`
-      },
-      { role: 'user', content: promptTexte }
-    ],
-    max_tokens: 150,
-  });
-  return completion.choices[0].message.content.replace(/[*_~`#]/g, '').trim();
+          },
+          { role: 'user', content: promptTexte }
+        ],
+        max_tokens: 150,
+      });
+      return completion.choices[0].message.content.replace(/[*_~`#]/g, '').trim();
+    } catch {
+      continue;
+    }
+  }
+  return 'Petit bug technique avec mon cerveau boss.';
 }
 
 function ecouterSalonVocal(connection) {
@@ -229,9 +253,12 @@ function ecouterSalonVocal(connection) {
       try {
         fs.writeFileSync(tempFile, createWavBuffer(pcmBuffer));
 
+        const modelsList = await groq.models.list();
+        const whisperModel = modelsList.data.map(m => m.id).find(id => id.includes('whisper')) || 'whisper-large-v3-turbo';
+
         const transcription = await groq.audio.transcriptions.create({
           file: fs.createReadStream(tempFile),
-          model: 'whisper-large-v3-turbo',
+          model: whisperModel,
           language: 'fr',
         });
 
@@ -471,15 +498,32 @@ ${isOwner
       }
       conversationMessages.push({ role: 'user', content: prompt });
 
-      const completion = await groq.chat.completions.create({
-        model: 'llama-3.3-70b-versatile',
-        messages: conversationMessages,
-        tools: adminTools,
-        tool_choice: 'auto',
-        max_tokens: 200,
-      });
+      const chatModels = await getAvailableChatModels();
+      let responseMessage = null;
+      let usedModel = null;
+      let lastError = null;
 
-      const responseMessage = completion.choices[0].message;
+      for (const modelId of chatModels) {
+        try {
+          const completion = await groq.chat.completions.create({
+            model: modelId,
+            messages: conversationMessages,
+            tools: adminTools,
+            tool_choice: 'auto',
+            max_tokens: 200,
+          });
+          responseMessage = completion.choices[0].message;
+          usedModel = modelId;
+          break;
+        } catch (err) {
+          lastError = err;
+          continue;
+        }
+      }
+
+      if (!responseMessage) {
+        throw lastError || new Error('Aucun modèle disponible sur Groq.');
+      }
 
       if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
         const results = [];
@@ -617,7 +661,7 @@ ${isOwner
                 results.push('Y a rien eu ici.');
               } else {
                 const summaryComp = await groq.chat.completions.create({
-                  model: 'llama-3.3-70b-versatile',
+                  model: usedModel,
                   messages: [
                     { role: 'system', content: 'Tu es Ultimate Gohan. Résume en 3 puces ultra-courtes ce qui s\'est dit, sans poser de question à la fin.' },
                     { role: 'user', content: history }
